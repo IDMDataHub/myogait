@@ -3,7 +3,7 @@
 All notable changes to myogait are documented here. The project follows
 semantic versioning: breaking API changes only occur in major releases.
 
-## [Unreleased]
+## [0.11.1] — 2026-12-24
 
 ### Added
 - Quality warning when stance lasts less than 50 % of the cycle, the sign of
@@ -16,6 +16,8 @@ semantic versioning: breaking API changes only occur in major releases.
   legs move now count. On 395 BioCV and Myokinesis recordings, the 7 affected
   ones are corrected and the others give the same double support, stride time
   and stance.
+- Requires gaitkit 1.5.1, which fixes the same defect for the `gk_*` event
+  methods.
 
 ## [0.11.0] — 2026-11-12
 

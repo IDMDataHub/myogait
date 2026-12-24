@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "myogait"
-version = "0.11.0"
+version = "0.11.1"
 description = "Markerless video-based gait analysis toolkit"
 readme = "README.md"
 license = "MIT"
@@ -32,7 +32,7 @@ dependencies = [
     "scipy>=1.11",
     "opencv-python-headless>=4.8",
     "matplotlib>=3.7",
-    "gaitkit>=1.4.8",
+    "gaitkit>=1.5.1",
     "openpyxl>=3.1",
 ]
 
