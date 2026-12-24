@@ -842,6 +842,7 @@ All functions operate on a single `data` dict that flows through the pipeline.
 | **One-call pipelines** | |
 | `run_pipeline(source, model)` | Validated end-to-end pipeline on a video, `.myogait.json` or `.c3d` |
 | `run_auto(source, model)` | Same, with the recipe chosen from the recording (`detect_recipe`) |
+| `analyze_coronal(data, height_m)` | Step width, double support, trunk sway and pelvic obliquity from a front or back view ([guide](docs/coronal_view.md)) |
 | `filter_cycles_by_direction(data, cycles)` | Keep the dominant walking direction (there-and-back walkways) |
 | **Core pipeline** | |
 | `extract(video, model, experimental=None)` | Extract pose landmarks from video |

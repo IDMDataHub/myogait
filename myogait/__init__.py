@@ -170,6 +170,7 @@ from .vicon_calibration import (
 )
 from .pipeline import run_pipeline, filter_cycles_by_direction, enforce_flexion_positive
 from .autoconfig import run_auto, detect_recipe
+from .coronal import analyze_coronal, detect_coronal_events, is_coronal_view
 from . import exceptions
 from .kinetics import (
     estimate_kinetics,
@@ -301,6 +302,9 @@ __all__ = [
     "set_study",
     "run_pipeline",
     "run_auto",
+    "analyze_coronal",
+    "detect_coronal_events",
+    "is_coronal_view",
     "detect_recipe",
     "filter_cycles_by_direction",
     "enforce_flexion_positive",

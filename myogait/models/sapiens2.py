@@ -139,6 +139,7 @@ from .sapiens import (  # noqa: E402
     _verify_model_integrity,
     _get_device,
     _heatmaps_to_coco,
+    _forward,
     _heatmaps_to_all,
     _crop_and_pad,
     _remap_landmarks,
@@ -415,7 +416,13 @@ def _make_sapiens2_extractor(name, model_size, label):
         n_landmarks = 17
         is_coco_format = True
 
-        def __init__(self, model_path: Optional[str] = None, **kwargs):
+        def __init__(self, model_path: Optional[str] = None,
+                     subpixel: bool = False, half_precision: bool = False,
+                     **kwargs):
+            # Both options are off by default so that results stay identical
+            # to those of earlier versions.
+            self.subpixel = subpixel
+            self.half_precision = half_precision
             self.name = name
             self.model_path = model_path
             self._model = None
@@ -459,8 +466,6 @@ def _make_sapiens2_extractor(name, model_size, label):
             if self._model is None:
                 self.setup()
 
-            import torch
-
             frame_bgr = cv2.cvtColor(frame_rgb, cv2.COLOR_RGB2BGR)
             h_frame, w_frame = frame_bgr.shape[:2]
 
@@ -473,12 +478,11 @@ def _make_sapiens2_extractor(name, model_size, label):
 
             tensor = tensor.to(self._device)
 
-            with torch.no_grad():
-                out = self._model(tensor)
+            out = _forward(self._model, tensor, self.half_precision)
 
-            heatmaps = out[0].cpu().numpy()
-            coco_lm = _heatmaps_to_coco(heatmaps, pad_info)
-            all_lm = _heatmaps_to_all(heatmaps, pad_info)
+            heatmaps = out[0].float().cpu().numpy()
+            coco_lm = _heatmaps_to_coco(heatmaps, pad_info, self.subpixel)
+            all_lm = _heatmaps_to_all(heatmaps, pad_info, self.subpixel)
 
             # Remap from crop-normalized to frame-normalized coordinates
             coco_lm = _remap_landmarks(

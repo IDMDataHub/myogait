@@ -266,7 +266,40 @@ def _preprocess(frame_bgr: np.ndarray):
     return tensor, (pad_left, pad_top, content_w, content_h)
 
 
-def _heatmaps_to_coco(heatmaps: np.ndarray, pad_info: tuple) -> np.ndarray:
+def _subpixel_offset(hm: np.ndarray, y: int, x: int) -> tuple:
+    """Offset (dy, dx) of the true maximum from the highest heatmap pixel.
+
+    Fits a parabola to the logarithm of the three values around the peak, on
+    each axis: exact for a Gaussian peak.  At most half a pixel; zero on the
+    border or when the peak is not a strict positive maximum.
+    """
+    out = []
+    for k, n, line in ((y, hm.shape[0], hm[:, x]), (x, hm.shape[1], hm[y])):
+        delta = 0.0
+        if 0 < k < n - 1:
+            a, b, c = (float(v) for v in line[k - 1:k + 2])
+            if min(a, b, c) > 0:
+                a, b, c = np.log([a, b, c])
+                curve = a - 2 * b + c
+                if curve < 0:
+                    delta = float(np.clip(0.5 * (a - c) / curve, -0.5, 0.5))
+        out.append(delta)
+    return tuple(out)
+
+
+def _forward(model, tensor, half_precision: bool = False):
+    """Run the model without gradients, optionally in 16-bit arithmetic."""
+    import torch
+
+    with torch.no_grad():
+        if half_precision and tensor.device.type != "cpu":
+            with torch.autocast(tensor.device.type, dtype=torch.float16):
+                return model(tensor)
+        return model(tensor)
+
+
+def _heatmaps_to_coco(heatmaps: np.ndarray, pad_info: tuple,
+                      subpixel: bool = False) -> np.ndarray:
     """Convert selected Goliath heatmaps to (17, 3) COCO keypoints.
 
     Coordinates are returned normalised to the *content* region
@@ -284,6 +317,9 @@ def _heatmaps_to_coco(heatmaps: np.ndarray, pad_info: tuple) -> np.ndarray:
         flat_idx = np.argmax(hm)
         y_hm, x_hm = np.unravel_index(flat_idx, (hm_h, hm_w))
         conf = float(hm[y_hm, x_hm])
+        if subpixel:
+            dy, dx = _subpixel_offset(hm, y_hm, x_hm)
+            y_hm, x_hm = y_hm + dy, x_hm + dx
         # heatmap pixel → model-input pixel → content-normalised
         x_input = x_hm / hm_w * _INPUT_W
         y_input = y_hm / hm_h * _INPUT_H
@@ -294,7 +330,8 @@ def _heatmaps_to_coco(heatmaps: np.ndarray, pad_info: tuple) -> np.ndarray:
     return landmarks
 
 
-def _heatmaps_to_all(heatmaps: np.ndarray, pad_info: tuple) -> np.ndarray:
+def _heatmaps_to_all(heatmaps: np.ndarray, pad_info: tuple,
+                     subpixel: bool = False) -> np.ndarray:
     """Convert all (N, hm_h, hm_w) heatmaps to (N, 3) keypoints.
 
     Same letterbox-aware remapping as :func:`_heatmaps_to_coco`.
@@ -308,6 +345,9 @@ def _heatmaps_to_all(heatmaps: np.ndarray, pad_info: tuple) -> np.ndarray:
         flat_idx = np.argmax(hm)
         y_hm, x_hm = np.unravel_index(flat_idx, (hm_h, hm_w))
         conf = float(hm[y_hm, x_hm])
+        if subpixel:
+            dy, dx = _subpixel_offset(hm, y_hm, x_hm)
+            y_hm, x_hm = y_hm + dy, x_hm + dx
         x_input = x_hm / hm_w * _INPUT_W
         y_input = y_hm / hm_h * _INPUT_H
         x_norm = max(0.0, min(1.0, (x_input - pad_left) / content_w))
@@ -415,7 +455,13 @@ def _make_sapiens_extractor(name, model_size, label):
         n_landmarks = 17
         is_coco_format = True
 
-        def __init__(self, model_path: Optional[str] = None, **kwargs):
+        def __init__(self, model_path: Optional[str] = None,
+                     subpixel: bool = False, half_precision: bool = False,
+                     **kwargs):
+            # Both options are off by default so that results stay identical
+            # to those of earlier versions.
+            self.subpixel = subpixel
+            self.half_precision = half_precision
             self.name = name
             self.model_path = model_path
             self._model = None
@@ -460,8 +506,6 @@ def _make_sapiens_extractor(name, model_size, label):
             if self._model is None:
                 self.setup()
 
-            import torch
-
             frame_bgr = cv2.cvtColor(frame_rgb, cv2.COLOR_RGB2BGR)
             h_frame, w_frame = frame_bgr.shape[:2]
 
@@ -475,12 +519,11 @@ def _make_sapiens_extractor(name, model_size, label):
 
             tensor = tensor.to(self._device)
 
-            with torch.no_grad():
-                out = self._model(tensor)
+            out = _forward(self._model, tensor, self.half_precision)
 
-            heatmaps = out[0].cpu().numpy()
-            coco_lm = _heatmaps_to_coco(heatmaps, pad_info)
-            all_lm = _heatmaps_to_all(heatmaps, pad_info)
+            heatmaps = out[0].float().cpu().numpy()
+            coco_lm = _heatmaps_to_coco(heatmaps, pad_info, self.subpixel)
+            all_lm = _heatmaps_to_all(heatmaps, pad_info, self.subpixel)
 
             # Remap from crop-normalized to frame-normalized coordinates
             coco_lm = _remap_landmarks(coco_lm, x_off, y_off, crop_w, crop_h, w_frame, h_frame)

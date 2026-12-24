@@ -3,6 +3,18 @@
 All notable changes to myogait are documented here. The project follows
 semantic versioning: breaking API changes only occur in major releases.
 
+## [Unreleased]
+
+### Added
+- `analyze_coronal()`: step width (variability, asymmetry), double-support
+  time, lateral trunk sway and pelvic obliquity from a front or back view,
+  with automatic step detection in that view (`detect_coronal_events()`) or
+  hand-annotated events. `is_coronal_view()` tells the view apart. Method,
+  accuracy and limits: `docs/coronal_view.md`.
+- Sapiens extractors: `subpixel=True` (finer heatmap decoding) and
+  `half_precision=True` (about 3 times faster on an Intel Arc GPU). Both are
+  off by default, so existing results do not change.
+
 ## [0.11.1] — 2026-12-24
 
 ### Added
