@@ -201,7 +201,7 @@ def analyze_gait(
         foot_mm = subject.get("foot_length_mm", subject.get("foot_mm"))
 
     stats = {
-        "spatiotemporal": _spatiotemporal(cycle_list, events, fps),
+        "spatiotemporal": _spatiotemporal(cycle_list, events, fps, data.get("frames")),
         "symmetry": _symmetry(cycle_list, angles, cycles.get("summary")),
         "variability": _variability(cycle_list),
         "clinical_markers": _clinical_markers(cycle_list),
@@ -324,7 +324,75 @@ def _frame_index_map(frames: list) -> dict:
     return {f.get("frame_idx", i): i for i, f in enumerate(frames)}
 
 
-def _spatiotemporal(cycle_list: list, events: dict, fps: float) -> dict:
+#: Speed thresholds of the double-support measurement, as a fraction of the
+#: swing speed: end of the leading foot's landing, start of the trailing
+#: foot's departure.  Set on 5 BioCV subjects (side views), checked on 4 others.
+_DS_LANDING, _DS_LEAVING = 0.10, 0.25
+
+
+def _double_support_phases(frames: list, cycle_list: list, events: dict,
+                           fps: float) -> dict:
+    """Double-support durations (s) per leading foot, from foot immobility.
+
+    While both feet are on the floor, the distance between the leading heel
+    and the trailing toe is constant, even when the camera moves.  Each phase
+    is the time this distance stays still around a heel strike and the
+    following contralateral toe off.  The detected events only tell where to
+    look: their own delays, which vary between subjects, do not enter.
+    """
+    index = _frame_index_map(frames)
+    n = len(frames)
+
+    def _track(name):
+        x = np.full(n, np.nan)
+        for i, frame in enumerate(frames):
+            value = ((frame.get("landmarks") or {}).get(name) or {}).get("x")
+            if value is not None:
+                x[i] = value
+        ok = np.isfinite(x)
+        return np.interp(np.arange(n), np.where(ok)[0], x[ok]) if ok.sum() > 10 else None
+
+    def _positions(key):
+        return [index[e["frame"]] for e in events.get(key, []) if e["frame"] in index]
+
+    def _crossing(speed, start, step, level):
+        i = start
+        for _ in range(int(0.3 * fps)):
+            j = i + step
+            if not 0 <= j < n:
+                return None
+            if speed[i] <= level < speed[j]:
+                return i + step * (level - speed[i]) / (speed[j] - speed[i])
+            i = j
+        return None
+
+    spans = [(index[c["start_frame"]], index[c["end_frame"]]) for c in cycle_list
+             if c.get("start_frame") in index and c.get("end_frame") in index]
+    phases = {"left": [], "right": []}
+    for lead, trail in (("left", "right"), ("right", "left")):
+        heel, toe = _track(f"{lead.upper()}_HEEL"), _track(f"{trail.upper()}_FOOT_INDEX")
+        if heel is None or toe is None:
+            continue
+        speed = np.abs(np.gradient(heel - toe))
+        offs = _positions(f"{trail}_to")
+        for hs in _positions(f"{lead}_hs"):
+            if not any(a - 2 <= hs <= b + 2 for a, b in spans):
+                continue
+            to = min((x for x in offs if 0 < x - hs < 0.35 * fps), default=None)
+            if to is None:
+                continue
+            swing = np.percentile(
+                speed[max(0, int(hs - 0.5 * fps)):int(hs + 0.7 * fps)], 95)
+            still = hs + int(np.argmin(speed[hs:int(to + 0.06 * fps) + 1]))
+            start = _crossing(speed, still, -1, _DS_LANDING * swing)
+            end = _crossing(speed, still, 1, _DS_LEAVING * swing)
+            if start is not None and end is not None:
+                phases[lead].append((end - start) / fps)
+    return phases
+
+
+def _spatiotemporal(cycle_list: list, events: dict, fps: float,
+                    frames: Optional[list] = None) -> dict:
     """Compute spatio-temporal parameters."""
     left_cycles = [c for c in cycle_list if c["side"] == "left"]
     right_cycles = [c for c in cycle_list if c["side"] == "right"]
@@ -377,6 +445,13 @@ def _spatiotemporal(cycle_list: list, events: dict, fps: float) -> dict:
     double_support = None
     if stance_left is not None and stance_right is not None:
         double_support = round(max(0, stance_left + stance_right - 100), 1)
+    ds_from_events, ds_method, ds_seconds = double_support, "events", None
+    phases = (_double_support_phases(frames, cycle_list, events, fps)
+              if frames and stride_time_mean > 0 else {"left": [], "right": []})
+    if phases["left"] and phases["right"]:
+        ds_seconds = {k: float(np.median(v)) for k, v in phases.items()}
+        double_support = round(100 * sum(ds_seconds.values()) / stride_time_mean, 1)
+        ds_method = "foot_immobility"
 
     return {
         "cadence_steps_per_min": round(cadence, 1),
@@ -391,6 +466,10 @@ def _spatiotemporal(cycle_list: list, events: dict, fps: float) -> dict:
         "swing_pct_left": round(100 - stance_left, 1) if stance_left is not None else None,
         "swing_pct_right": round(100 - stance_right, 1) if stance_right is not None else None,
         "double_support_pct": double_support,
+        "double_support_method": ds_method,
+        "double_support_events_pct": ds_from_events,
+        "double_support_left_s": round(ds_seconds["left"], 3) if ds_seconds else None,
+        "double_support_right_s": round(ds_seconds["right"], 3) if ds_seconds else None,
         "n_cycles_left": len(left_cycles),
         "n_cycles_right": len(right_cycles),
         "n_cycles_total": len(left_cycles) + len(right_cycles),

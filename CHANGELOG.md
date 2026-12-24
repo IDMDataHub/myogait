@@ -15,6 +15,18 @@ semantic versioning: breaking API changes only occur in major releases.
   `half_precision=True` (about 3 times faster on an Intel Arc GPU). Both are
   off by default, so existing results do not change.
 
+### Changed
+- Double support (`double_support_pct`) is now measured from the time both feet
+  stay still (distance from the leading heel to the trailing toe), instead of
+  being derived from the Zeni events, whose delays vary between subjects.
+  Against BioCV reference events checked with force plates, on the 4 healthy
+  subjects not used for tuning: per-trial ICC 0.54 -> 0.84 (left camera) and
+  0.57 -> 0.85 (right camera), mean absolute error 2.6 -> 1.8 and 2.1 -> 1.5
+  points. The former value stays available as `double_support_events_pct`; it is
+  used when heels or toes are not tracked (`double_support_method`). Values
+  change by a few points: do not mix versions within a study.
+- New `double_support_left_s` and `double_support_right_s` (leading foot).
+
 ## [0.11.1] — 2026-12-24
 
 ### Added
