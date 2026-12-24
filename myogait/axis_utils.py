@@ -8,6 +8,7 @@ and works on treadmills.
 import logging
 
 import numpy as np
+from scipy.ndimage import uniform_filter1d
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +36,31 @@ def safe_frame_rate(data: dict, default: float = _DEFAULT_FPS) -> float:
     return fps
 
 
+def _median_while_stepping(diffs: np.ndarray, separation: np.ndarray,
+                           window: int) -> float:
+    """Median toe-heel offset over the frames where the legs are moving.
+
+    Before the subject enters the view, or after leaving it, a pose model may
+    lock on a bystander or an object.  Those static frames can outnumber the
+    walk and would then decide its direction.  Frames count only when the
+    spread of the ankle separation, over about one second, reaches 30 % of
+    its highest level.  This holds on a treadmill too.
+
+    diffs : (n, 2) toe minus heel x, left and right; separation : (n,)
+    left minus right ankle x.  NaN where untracked.
+    """
+    usable = np.isfinite(diffs).any(axis=1)
+    ok = np.isfinite(separation)
+    if ok.sum() > window:
+        x = np.interp(np.arange(len(separation)), np.where(ok)[0], separation[ok])
+        mean = uniform_filter1d(x, window)
+        spread = np.sqrt(np.maximum(uniform_filter1d(x * x, window) - mean ** 2, 0))
+        stepping = usable & ok & (spread > 0.3 * np.percentile(spread, 95))
+        if stepping.sum() >= window // 2:
+            usable = stepping
+    return float(np.nanmedian(diffs[usable]))
+
+
 def detect_walking_direction_from_feet(
     data: dict,
     toe_names: tuple = ("LEFT_FOOT_INDEX", "RIGHT_FOOT_INDEX"),
@@ -51,7 +77,8 @@ def detect_walking_direction_from_feet(
 
     - **Unit-independent**: works on normalised [0, 1] coords or mm.
     - **Treadmill-compatible**: does not rely on net displacement.
-    - **Robust**: uses median across all frames and both feet.
+    - **Robust**: uses the median over both feet and the frames where the
+      legs move, so a bystander tracked before or after the walk is ignored.
 
     Parameters
     ----------
@@ -82,24 +109,22 @@ def detect_walking_direction_from_feet(
     if not frames:
         return default
 
-    diffs = []
-    for frame in frames:
-        lm = frame.get("landmarks", {})
-        for toe_name, heel_name in zip(toe_names, heel_names):
-            toe = lm.get(toe_name)
-            heel = lm.get(heel_name)
-            if (toe is not None and heel is not None
-                    and toe.get("x") is not None
-                    and heel.get("x") is not None):
-                tx = float(toe["x"])
-                hx = float(heel["x"])
-                if not (np.isnan(tx) or np.isnan(hx)):
-                    diffs.append(tx - hx)
+    def _x(landmarks, name):
+        x = (landmarks.get(name) or {}).get("x")
+        return np.nan if x is None else float(x)
 
-    if not diffs:
+    diffs, separation = [], []
+    for frame in frames:
+        lm = frame.get("landmarks") or {}
+        diffs.append([_x(lm, toe) - _x(lm, heel)
+                      for toe, heel in zip(toe_names, heel_names)])
+        separation.append(_x(lm, "LEFT_ANKLE") - _x(lm, "RIGHT_ANKLE"))
+    diffs = np.array(diffs, float)
+    if not np.isfinite(diffs).any():
         return default
 
-    median_diff = float(np.median(diffs))
+    window = max(5, int(safe_frame_rate(data)) | 1)
+    median_diff = _median_while_stepping(diffs, np.array(separation), window)
     direction = "right" if median_diff > 0 else "left"
     logger.debug(
         "Foot direction: median(toe_x - heel_x) = %.4f -> %s",

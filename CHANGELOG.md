@@ -3,6 +3,20 @@
 All notable changes to myogait are documented here. The project follows
 semantic versioning: breaking API changes only occur in major releases.
 
+## [Unreleased]
+
+### Added
+- Quality warning when stance lasts less than 50 % of the cycle, the sign of
+  swapped heel strikes and toe offs.
+
+### Fixed
+- Walking direction: a bystander or object tracked before the subject enters
+  the view, or after they leave it, could decide the direction and swap heel
+  strikes and toe offs (double support reported as 0 %). Only frames where the
+  legs move now count. On 395 BioCV and Myokinesis recordings, the 7 affected
+  ones are corrected and the others give the same double support, stride time
+  and stance.
+
 ## [0.11.0] — 2026-11-12
 
 ### Changed

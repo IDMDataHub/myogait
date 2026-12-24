@@ -207,6 +207,15 @@ def _diagnose(data: dict, cycles_all: dict, cycles_kept: dict,
                 f"cycles: only {n} {s} cycle(s) — averages are unreliable, "
                 "record more passes (>=3 per side recommended)")
 
+    stances = [c["stance_pct"] for c in cycles_kept.get("cycles", [])
+               if c.get("stance_pct") is not None]
+    if stances and np.mean(stances) < 50:
+        warnings_.append(
+            f"events: stance lasts {np.mean(stances):.0f}% of the cycle, not "
+            "possible in walking — heel strikes and toe offs are probably "
+            "swapped (wrong walking direction); do not use stance, swing or "
+            "double support")
+
     ankle_roms = [float(np.ptp(c["angles_normalized"]["ankle"]))
                   for c in cycles_kept.get("cycles", [])
                   if c.get("angles_normalized", {}).get("ankle") is not None]
