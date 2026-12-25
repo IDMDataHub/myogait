@@ -3,7 +3,7 @@
 All notable changes to myogait are documented here. The project follows
 semantic versioning: breaking API changes only occur in major releases.
 
-## [Unreleased]
+## [0.12.0] — 2026-12-25
 
 ### Added
 - `analyze_coronal()`: step width (variability, asymmetry), double-support
